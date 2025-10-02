@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>멘토 연결 플랫폼</title>
+  <!-- Open Graph for link preview -->
+  <meta property="og:title" content="멘토 연결 플랫폼" />
+  <meta property="og:description" content="멘토를 검색하고 전공/직업으로 필터링해 쉽게 연결하세요." />
+  <meta property="og:type" content="website" />
+  <meta property="og:image" content="" />
+  <meta name="theme-color" content="#007bff">
+  <style>
+    :root {
+      --bg: #f5f5f5;
+      --card: #fff;
+      --text: #222;
+      --muted: #666;
+      --primary: #007bff;
+      --primary-hover: #0056b3;
+      --border: #e5e5e5;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      margin: 20px;
+    }
+    h1 { text-align: center; margin-bottom: 16px; }
+    .controls {
+      display: grid;
+      grid-template-columns: 1fr 200px 200px auto;
+      gap: 10px;
+      max-width: 1080px;
+      margin: 0 auto 12px;
+    }
+    @media (max-width: 768px) {
+      .controls { grid-template-columns: 1fr 1fr; }
+      .controls .full { grid-column: 1 / -1; }
+    }
+    label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 6px; }
+    input, select, button {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #fff;
+      color: var(--text);
+      font-size: 14px;
+    }
+    button.primary {
+      background: var(--primary);
+      color: #fff;
+      border: none;
+      cursor: pointer;
+    }
+    button.primary:hover { background: var(--primary-hover); }
+    .toolbar {
+      max-width: 1080px;
+      margin: 0 auto 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+    .badge {
+      background: #e9f2ff;
+      color: #0b5ed7;
+      padding: 4px 8px;
+      border-radius: 999px;
+      font-weight: 600;
+    }
+    .mentor-list {
+      max-width: 1080px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 20px;
+    }
+    .card {
+      background: var(--card);
+      padding: 20px;
+      border-radius: 12px;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.06);
+      border: 1px solid var(--border);
+    }
+    .card h2 { margin: 0 0 10px; font-size: 18px; }
+    .card p { margin: 6px 0; font-size: 14px; line-height: 1.5; color: #333; }
+    .muted { color: var(--muted); }
+    .contact {
+      margin-top: 12px;
+      display: inline-block;
+      padding: 8px 12px;
+      background: var(--primary);
+      color: white;
+      border-radius: 8px;
+      text-decoration: none;
+      font-size: 14px;
+    }
+    .contact:hover { background: var(--primary-hover); }
+    .status, .empty, .error {
+      max-width: 1080px;
+      margin: 24px auto;
+      text-align: center;
+      color: var(--muted);
+    }
+    .spinner {
+      width: 28px; height: 28px; border: 3px solid #e0e0e0;
+      border-top-color: var(--primary); border-radius: 50%;
+      margin: 12px auto;
+      animation: spin 0.9s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+  <h1>멘토 리스트</h1>
+
+  <!-- 검색/필터 UI -->
+  <div class="controls">
+    <div class="full">
+      <label for="search">검색 (이름 / 전공 / 직업)</label>
+      <input type="text" id="search" placeholder="예: 데이터, 디자인, 수학…" autocomplete="off" />
+    </div>
+
+    <div>
+      <label for="filterJob">직업 필터</label>
+      <select id="filterJob">
+        <option value="">전체 직업</option>
+      </select>
+    </div>
+
+    <div>
+      <label for="filterMajor">전공 필터</label>
+      <select id="filterMajor">
+        <option value="">전체 전공</option>
+      </select>
+    </div>
+
+    <div style="align-self: end;">
+      <button id="btnClear" class="primary" type="button">필터 초기화</button>
+    </div>
+  </div>
+
+  <div class="toolbar">
+    <div>총 <span id="count" class="badge">0</span>명</div>
+    <div id="status" class="status" aria-live="polite"></div>
+  </div>
+
+  <div id="mentors" class="mentor-list" aria-live="polite"></div>
+
+  <script>
+    // ✅ 시트에서 발급한 JSON API URL (시트명은 URL 인코딩된 형태)
+    const SHEET_URL = "https://opensheet.elk.sh/1IHILiLupgyKWwUknuSSiCebvImImJp6MRtHL_ZR-mzc/%EC%84%A4%EB%AC%B8%EC%A7%80+%EC%9D%91%EB%8B%B5+%EC%8B%9C%ED%8A%B81";
+
+    const CACHE_KEY = "mentors-cache-v1";
+    const CACHE_MAX_AGE_MS = 5 * 60 * 1000; // 5분 캐시
+
+    let mentorsData = [];
+    let filteredData = [];
+
+    const $ = (id) => document.getElementById(id);
+    const elMentors = $("mentors");
+    const elCount = $("count");
+    const elStatus = $("status");
+    const elSearch = $("search");
+    const elFilterJob = $("filterJob");
+    const elFilterMajor = $("filterMajor");
+    const elBtnClear = $("btnClear");
+
+    // 문자열 안전 정규화(+소문자)
+    const norm = (v) => (v ?? "").toString().trim().toLowerCase().normalize("NFC");
+
+    // 간단 디바운스
+    const debounce = (fn, delay = 200) => {
+      let t;
+      return (...args) => {
+        clearTimeout(t);
+        t = setTimeout(() => fn(...args), delay);
+      };
+    };
+
+    // 로딩/상태 UI
+    function showLoading(msg = "데이터를 불러오는 중…") {
+      elStatus.innerHTML = `
+        <div class="spinner" role="status" aria-label="Loading"></div>
+        <div>${msg}</div>
+      `;
+    }
+    function clearStatus() { elStatus.textContent = ""; }
+    function showError(msg = "데이터를 불러오지 못했습니다. 잠시 후 다시 시도해주세요.") {
+      elStatus.innerHTML = `<div class="error">${msg}</div>`;
+    }
+    function showEmpty(msg = "조건에 맞는 멘토가 없습니다.") {
+      elMentors.innerHTML = `<div class="empty">${msg}</div>`;
+    }
+
+    function safeText(v, fallback = "정보 없음") {
+      const s = (v ?? "").toString().trim();
+      return s.length ? s : fallback;
+    }
+
+    // 연락처 링크 안전 처리
+    function buildContactElement(raw) {
+      const val = (raw ?? "").toString().trim();
+      if (!val) {
+        const span = document.createElement("span");
+        span.className = "muted";
+        span.textContent = "연락처 정보 없음";
+        return span;
+      }
+
+      // URL?
+      if (/^https?:\/\//i.test(val)) {
+        const a = document.createElement("a");
+        a.href = val;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.className = "contact";
+        a.textContent = "외부 링크로 연락하기";
+        return a;
+      }
+      // 이메일?
+      if (val.includes("@") && !/\s/.test(val)) {
+        const a = document.createElement("a");
+        a.href = `mailto:${val}`;
+        a.className = "contact";
+        a.textContent = "이메일 보내기";
+        return a;
+      }
+      // 전화번호?
+      const cleaned = val.replace(/[^\d+]/g, "");
+      if (/^\+?\d{7,14}$/.test(cleaned)) {
+        const a = document.createElement("a");
+        a.href = `tel:${cleaned}`;
+        a.className = "contact";
+        a.textContent = "전화하기";
+        return a;
+      }
+
+      // 알 수 없는 형식 → 텍스트로 표기
+      const span = document.createElement("span");
+      span.className = "muted";
+      span.textContent = val;
+      return span;
+    }
+
+    function createCard(mentor) {
+      const card = document.createElement("div");
+      card.className = "card";
+
+      const name = safeText(mentor.이름, "이름 미기재");
+      const job = safeText(mentor.직업, "직업 미기재");
+      const major = safeText(mentor.전공, "전공 미기재");
+      const intro = safeText(mentor.소개, "소개 미기재");
+      const contact = mentor.연락처;
+
+      const h2 = document.createElement("h2");
+      h2.textContent = name;
+
+      const pJob = document.createElement("p");
+      pJob.innerHTML = `<strong>직업:</strong> `;
+      const spanJob = document.createElement("span");
+      spanJob.textContent = job;
+      pJob.appendChild(spanJob);
+
+      const pMajor = document.createElement("p");
+      pMajor.innerHTML = `<strong>전공:</strong> `;
+      const spanMajor = document.createElement("span");
+      spanMajor.textContent = major;
+      pMajor.appendChild(spanMajor);
+
+      const pIntro = document.createElement("p");
+      pIntro.innerHTML = `<strong>소개:</strong> `;
+      const spanIntro = document.createElement("span");
+      spanIntro.textContent = intro;
+      pIntro.appendChild(spanIntro);
+
+      const contactEl = buildContactElement(contact);
+
+      card.appendChild(h2);
+      card.appendChild(pJob);
+      card.appendChild(pMajor);
+      card.appendChild(pIntro);
+      card.appendChild(contactEl);
+
+      return card;
+    }
+
+    function renderMentors(data) {
+      elMentors.innerHTML = "";
+      if (!data || data.length === 0) {
+        showEmpty();
+        elCount.textContent = "0";
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      data.forEach(m => frag.appendChild(createCard(m)));
+      elMentors.appendChild(frag);
+      elCount.textContent = String(data.length);
+    }
+
+    function renderFilters(data) {
+      // 고유 값 수집 + 정렬
+      const jobs = Array.from(new Set(data.map(m => (m.직업 ?? "").toString().trim()).filter(Boolean))).sort((a,b) => a.localeCompare(b, "ko"));
+      const majors = Array.from(new Set(data.map(m => (m.전공 ?? "").toString().trim()).filter(Boolean))).sort((a,b) => a.localeCompare(b, "ko"));
+
+      const prevJob = elFilterJob.value;
+      const prevMajor = elFilterMajor.value;
+
+      elFilterJob.innerHTML = `<option value="">전체 직업</option>` + jobs.map(j => `<option value="${j}">${j}</option>`).join("");
+      elFilterMajor.innerHTML = `<option value="">전체 전공</option>` + majors.map(m => `<option value="${m}">${m}</option>`).join("");
+
+      // 기존 선택값 유지
+      if (jobs.includes(prevJob)) elFilterJob.value = prevJob;
+      if (majors.includes(prevMajor)) elFilterMajor.value = prevMajor;
+    }
+
+    function applyFilters() {
+      const search = norm(elSearch.value);
+      const selJob = elFilterJob.value;
+      const selMajor = elFilterMajor.value;
+
+      filteredData = mentorsData.filter(m => {
+        const nName = norm(m.이름);
+        const nJob  = norm(m.직업);
+        const nMajor= norm(m.전공);
+        const nIntro= norm(m.소개);
+
+        const matchSearch = !search || nName.includes(search) || nJob.includes(search) || nMajor.includes(search) || nIntro.includes(search);
+        const matchJob = selJob ? (m.직업 || "").toString().trim() === selJob : true;
+        const matchMajor = selMajor ? (m.전공 || "").toString().trim() === selMajor : true;
+
+        return matchSearch && matchJob && matchMajor;
+      });
+
+      renderMentors(filteredData);
+    }
+
+    const applyFiltersDebounced = debounce(applyFilters, 200);
+
+    // 데이터 로드 (네트워크 + 캐시)
+    async function loadMentors() {
+      showLoading();
+      try {
+        const res = await fetch(SHEET_URL, { cache: "no-store" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+
+        mentorsData = Array.isArray(data) ? data : [];
+        // 캐시 저장
+        localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), data: mentorsData }));
+
+        renderFilters(mentorsData);
+        applyFilters();
+        clearStatus();
+      } catch (err) {
+        console.error("데이터 불러오기 실패:", err);
+
+        // 캐시 폴백
+        const cacheRaw = localStorage.getItem(CACHE_KEY);
+        if (cacheRaw) {
+          try {
+            const cache = JSON.parse(cacheRaw);
+            if (cache?.data?.length) {
+              const age = Date.now() - (cache.ts || 0);
+              const stale = age > CACHE_MAX_AGE_MS;
+              mentorsData = cache.data;
+              renderFilters(mentorsData);
+              applyFilters();
+              showError(stale
+                ? "실시간 데이터 로드 실패 — 캐시 데이터(오래됨)를 표시합니다."
+                : "실시간 데이터 로드 실패 — 캐시 데이터를 표시합니다.");
+              return;
+            }
+          } catch {}
+        }
+        showError();
+        showEmpty("데이터가 없습니다.");
+      }
+    }
+
+    // 이벤트 바인딩
+    elSearch.addEventListener("input", applyFiltersDebounced);
+    elFilterJob.addEventListener("change", applyFilters);
+    elFilterMajor.addEventListener("change", applyFilters);
+    elBtnClear.addEventListener("click", () => {
+      elSearch.value = "";
+      elFilterJob.value = "";
+      elFilterMajor.value = "";
+      applyFilters();
+      elSearch.focus();
+    });
+
+    // 초기 로드
+    loadMentors();
+  </script>
+</body>
+</html>
